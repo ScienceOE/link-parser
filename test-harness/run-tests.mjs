@@ -19,7 +19,7 @@ const UA =
 
 // platform, url, waitMs (per reference "等待条件"), extractor arg, 断言元数据
 const TESTS = [
-  { platform: "bilibili", url: "https://www.bilibili.com/video/BV1GJ411x7h7/", waitMs: 1000, arg: "BV1GJ411x7h7", expect: "parse", contentSelector: "#app" },
+  { platform: "bilibili", url: "https://www.bilibili.com/video/BV17x411w7KC/", waitMs: 1000, arg: "BV17x411w7KC", expect: "parse", contentSelector: "#app" },
   { platform: "douyin", url: process.env.DOUYIN_URL || "DOUYIN_DISCOVERED", waitMs: Number(process.env.DOUYIN_WAIT || 5000), expect: "parse", contentSelector: "h1" },
   { platform: "wechat", url: "https://mp.weixin.qq.com/s/jKFtBtP5MXB95GBBFrpF4w", waitMs: 2500, expect: "parse", expectAuthor: true, contentSelector: "#js_content" },
   { platform: "toutiao", url: "https://www.toutiao.com/article/7127948627590349344/", waitMs: 3000, expect: "parse", expectAuthor: true, contentSelector: ".syl-article-base" },

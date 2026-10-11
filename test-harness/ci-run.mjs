@@ -34,7 +34,7 @@ async function evaluateWithRetry(page, expression, attempts = 3) {
 // contentSelector：该平台"页面已渲染出内容"的判定锚点；提取器报错且该锚点不存在
 //                  → 判 BLOCKED（未登录/未水合），而不是提取器 bug。
 const CASES = [
-  { name: "bilibili", url: "https://www.bilibili.com/video/BV1GJ411x7h7/", platform: "bilibili", arg: "BV1GJ411x7h7", waitMs: 1000, expect: "parse", contentSelector: "#app" },
+  { name: "bilibili", url: "https://www.bilibili.com/video/BV17x411w7KC/", platform: "bilibili", arg: "BV17x411w7KC", waitMs: 1000, expect: "parse", contentSelector: "#app" },
   { name: "bilibili-not-found", url: "https://www.bilibili.com/video/BV1aa411a7aa/", platform: "bilibili", arg: "BV1aa411a7aa", waitMs: 1000, expect: "error", expectedErrors: ["NO_STATE", "WALL"], contentSelector: "#app" },
   { name: "douyin", url: process.env.DOUYIN_URL || "https://www.douyin.com/video/7519882634554543379", platform: "douyin", waitMs: 6000, expect: "parse", contentSelector: "h1" },
   { name: "douyin-deleted", url: "https://www.iesdouyin.com/share/video/6883418578486349070/", platform: "douyin", waitMs: 6000, expect: "error", expectedErrors: ["VIDEO_NOT_FOUND"], contentSelector: "h1" },

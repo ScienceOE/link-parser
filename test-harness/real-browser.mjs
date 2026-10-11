@@ -24,9 +24,9 @@ const UA =
 const CASES = [
   {
     name: "bilibili-normal",
-    url: "https://www.bilibili.com/video/BV1GJ411x7h7/",
+    url: "https://www.bilibili.com/video/BV17x411w7KC/",
     platform: "bilibili",
-    arg: "BV1GJ411x7h7",
+    arg: "BV17x411w7KC",
     waitMs: 1000, // bilibili.md: navigate 后最多等 1s 立即提取，防自动连播
     assert: (r) =>
       !r.error && r.title && r.author?.name
