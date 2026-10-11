@@ -31,8 +31,9 @@ await browser_evaluate({ function: "() => !!document.querySelector('video')" });
   // body 在 SPA 客户端跳转的瞬间可能为 null（头条同类 bug 已修，抖音此处补齐）
   const text = document.body?.innerText || "";
 
-  // 0. 前置守卫：多锚点证据门槛判定"视频不存在"——
+  // 0. 前置守卫：语义化信号优先（URL 404 重定向 / 明确文案），再退回多锚点证据门槛——
   //    明确不存在文本 → VIDEO_NOT_FOUND；
+  //    URL 命中 404 信号（被删除时 302 到发现页）→ VIDEO_NOT_FOUND；
   //    或（标题为默认站名/空 + 无 h1 + 无 <video> + 无作者锚点）→ VIDEO_NOT_FOUND；
   //    其余继续提取（未水合页由 SKILL.md 的等待/重试逻辑处理，不在此误杀）
   const titleText = document.title.replace(/ - 抖音$/, "");
@@ -44,7 +45,12 @@ await browser_evaluate({ function: "() => !!document.querySelector('video')" });
   });
   const goneText = /你要观看的视频不存在|视频不存在/.test(text);
   const defaultTitle = titleText === "" || /^在抖音记录美好生活/.test(titleText);
-  if (goneText || (defaultTitle && !h1El && !hasVideoEl && !hasAuthorAnchor)) {
+  // 视频被删除时抖音会 302 到精选/发现首页（URL 带 web_video_404_link，路径不再是 /video/{id}），
+  // 此时首页仍有推荐流 <video> 和作者头像，旧的"四锚点为空"门槛永远不成立 —— 必须补 URL 信号判定。
+  const hasVideoPath = /\/video\/\d+/.test(location.href);
+  const urlGone = /[?&]previous_page=web_video_404_link/.test(location.href)
+    || (!hasVideoPath && /(^|\.)douyin\.com$/.test(location.hostname) && /\/(jingxuan|discover)(\/|$)/.test(location.pathname));
+  if (goneText || urlGone || (defaultTitle && !h1El && !hasVideoEl && !hasAuthorAnchor)) {
     return {
       platform: 'douyin',
       url: location.href,
@@ -225,8 +231,8 @@ await browser_evaluate({ function: "() => !!document.querySelector('video')" });
 
 - **选择器策略**：抖音前端**经常移除/重命名 `data-e2e` 属性**，class 名也用 CSS Modules 混淆过。本提取器用 `innerText` 正则 + `h1`/`img[alt]` 等稳定锚点，不依赖易变的属性选择器。如果仍提取失败，回退到 generic OG meta 兜底。
 - **统计数字提取的脆弱性**：只在"视频信息区"（`发布时间` 之前的文本）内取数，页脚备案号等噪声天然排除。方案 A 匹配四个连续纯数字行；方案 B 按行逐字段取数——点赞数取"抢首评/评论"按钮前相邻的纯数字行，评论数取"N 条评论"内嵌数字。如果抖音改版把统计数字打散、加了图标，或改用"1.2万"缩写显示，可能只拿到部分字段或顺序错乱，取不到的字段留空（undefined），但不会塞无关数字。评论/收藏/分享为 0 时抖音前端不渲染数字（只显示"抢首评/收藏/分享"），这些字段留空属正常。
-- **视频不存在的前置守卫（多锚点证据门槛）**：明确文本"你要观看的视频不存在"直接判 `VIDEO_NOT_FOUND`；否则要求"标题为默认站名或空 + 无 h1 + 无 `<video>` + 无作者锚点（img[alt]）"多重证据同时成立才判 `VIDEO_NOT_FOUND`——避免误杀未水合的有效页，也堵住空 title 无锚点的空壳漏检。其余情况继续提取，未水合页交给 SKILL.md 的等待/重试逻辑。
-- **空结果兜底守卫（出口契约，与前置守卫互补）**：前置守卫靠"锚点为空"判存在性，而**风控/未登录空壳页往往带推荐流的 `<video>` 和作者头像**，锚点非空 → 前置守卫不触发，旧版会返回 `{title:"", error:<缺失>}` 的空壳"成功"结果。所以出口再加一道判定：标题为空或仅为抖音默认站名，且正文/章节/发布时间/统计/粉丝全空 → 返回 `error: "NO_CONTENT"` 的 ErrorResult（含 `partial`）。两道守卫分工：**进口判"视频不存在"，出口判"什么都没解析到"**，任何情况下都不会输出无 `error` 的空壳。
+- **视频不存在的前置守卫（URL 信号优先 + 多锚点兜底）**：明确文本"你要观看的视频不存在"直接判 `VIDEO_NOT_FOUND`。视频被删除时抖音会 302 到 `/jingxuan?previous_page=web_video_404_link`，该发现页**仍带推荐流 `<video>` 与作者头像**，旧的"四锚点同时为空"永远不成立 → 新增 URL 信号：命中 `previous_page=web_video_404_link`，或（路径不含 `/video/{id}` 且落在 `/jingxuan`、`/discover` 发现页）直接判 `VIDEO_NOT_FOUND`。仅当上述都不成立、且"标题为默认站名或空 + 无 h1 + 无 `<video>` + 无作者锚点（img[alt]）"多重证据同时成立时才兜底判 `VIDEO_NOT_FOUND`——避免误杀未水合的有效页，也堵住空 title 无锚点的空壳漏检。其余情况继续提取，未水合页交给 SKILL.md 的等待/重试逻辑。
+- **空结果兜底守卫（出口契约，与前置守卫互补）**：前置守卫判"视频不存在"，但它靠锚点判存在性，而风控/未登录空壳页往往带推荐流的 `<video>` 和作者头像，锚点非空 → 前置守卫不触发。所以出口再加一道判定：标题为空或仅为抖音默认站名，且正文/章节/发布时间/统计/粉丝全空 → 返回 `error: "NO_CONTENT"` 的 ErrorResult（含 `partial`）。两道守卫分工：**进口判"视频不存在"，出口判"什么都没解析到"**，任何情况下都不会输出无 `error` 的空壳。
 - **`document.body` 可能为 null**：SPA 客户端跳转瞬间 `document.body` 为 null，本提取器所有 body 访问均带 `?.` 防护（与 toutiao/bilibili/wechat 一致），失败时返回 ErrorResult 而非抛异常。
 - **视频流地址**：抖音的 `<video>.src` 是 `blob:https://...`，不能直接下载。真实 mp4 地址藏在 `RENDER_DATA`（URI 编码的 JSON）或动态接口里，且接口需要 `_signature` 参数。在已登录浏览器里 `RENDER_DATA` 有时能直接拿到 `play_addr.url_list[0]`，但经常被加密。本 skill 在拿不到时返回空 `media` 数组，并在 `extra.note` 里说明原因。
 - **iesdouyin.com 分享页**结构更老更稳定，如果遇到 `www.iesdouyin.com/share/video/`，DOM 更简单（`.video-info`、`.author` 等），但用户量少。
