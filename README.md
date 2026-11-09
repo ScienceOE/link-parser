@@ -1,6 +1,6 @@
 # link-parser
 
-AI 编码助手 skill：解析主流中文平台链接，提取结构化内容。兼容 SKILL.md 规范的助手均可使用（如 Kimi Code），不局限于单一平台。
+DeepSeek Harness (DSH) skill：解析主流中文平台链接，提取结构化内容。同时兼容其他 SKILL.md 规范的助手（如 Kimi Code），不局限于单一平台。
 
 ## 支持平台
 
