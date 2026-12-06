@@ -1,5 +1,8 @@
 name: extractor-regression
 
+# 本文件必须存在于默认分支 main 上，GitHub 才会注册并调度该工作流。
+# 改动推送到 main 即触发重新索引（历史上以整体历史导入时 GitHub 不会自动注册）。
+
 on:
   schedule:
     # 每周一 07:23 UTC（避开整点/半点），平台结构漂移的早期发现
