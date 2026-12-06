@@ -85,7 +85,7 @@ const douyinValidHtml = `<!DOCTYPE html><html><head>
 <title>#ootd穿搭 #扭一扭 - 抖音</title>
 <meta property="og:image" content="">
 </head><body>
-<h1>#ootd穿搭 #扭一扭 #遮肉显瘦</h1>
+<h1><span>https://www.douyin.com/video/7519882634554543379 </span><a href="https://www.douyin.com/search/ootd%E7%A9%BF%E6%90%AD">#ootd穿搭</a> #扭一扭 #遮肉显瘦</h1>
 <img alt="icon" src="x">
 <img alt="慕禾百货店" src="avatar">
 <a href="https://www.douyin.com/user/MS4wLjABAAAAtest">作者</a>
@@ -166,6 +166,8 @@ async function main() {
   const dv = results.douyin_fixture_valid;
   check("douyin: no error on valid page", !dv.error, JSON.stringify(dv.error));
   check("douyin: author from img[alt]", dv.author?.name === "慕禾百货店", JSON.stringify(dv.author));
+  // h1 里混着一个**可见**的当前视频 URL span —— 标题必须剥掉该前缀并折叠空白（2026-10-11 线上实测）
+  check("douyin: title 剥掉 URL 前缀", dv.title === "#ootd穿搭 #扭一扭 #遮肉显瘦", JSON.stringify(dv.title));
   check("douyin: likes=1", dv.stats?.likes === "1", JSON.stringify(dv.stats));
   check("douyin: comments/collects/shares omitted (0 not rendered)", dv.stats?.comments === undefined && dv.stats?.collects === undefined && dv.stats?.shares === undefined, JSON.stringify(dv.stats));
   check("douyin: no footer license numbers in stats", !/00570|11220230001/.test(JSON.stringify(dv.stats || {})), JSON.stringify(dv.stats));
@@ -194,6 +196,12 @@ async function main() {
   results.bilibili_fixture_wall = await page.evaluate(`(${biliSrc})("BV1TEST00000001")`);
   check("bilibili: WALL", results.bilibili_fixture_wall.error === "WALL", JSON.stringify(results.bilibili_fixture_wall));
   check("bilibili: WALL ErrorResult shape", results.bilibili_fixture_wall.platform === "bilibili" && !!results.bilibili_fixture_wall.url && !!results.bilibili_fixture_wall.extractedAt, JSON.stringify(results.bilibili_fixture_wall));
+
+  // Bilibili: 机房 IP 触发的 412 风控页 —— 文案里**没有**"安全验证"，只有"错误号: 412 /
+  // 验证成功，请刷新页面 / 触发哔哩哔哩安全风控策略"（2026-10-11 线上实测），必须同样判 WALL
+  await load(`<!DOCTYPE html><html><head><title>出错啦! - bilibili.com</title></head><body><p>错误号: 412</p><p>验证成功，请刷新页面</p><p>由于触发哔哩哔哩安全风控策略，该次访问请求被拒绝。</p></body></html>`, { waitUntil: "load" });
+  results.bilibili_fixture_wall_412 = await page.evaluate(`(${biliSrc})("BV1TEST00000001")`);
+  check("bilibili: 412 风控页 -> WALL", results.bilibili_fixture_wall_412.error === "WALL", JSON.stringify(results.bilibili_fixture_wall_412));
 
   // Bilibili: error page without __INITIAL_STATE__ -> NO_STATE
   await load(`<!DOCTYPE html><html><head><title>出错啦! - bilibili.com</title></head><body><p>出错啦!</p></body></html>`, { waitUntil: "load" });
@@ -271,6 +279,34 @@ async function main() {
   const genericSrc3 = getExtractorSource("generic");
   results.generic_fixture_empty = await page.evaluate(`(${genericSrc3})()`);
   check("generic: empty page -> EMPTY", results.generic_fixture_empty.error === "EMPTY", JSON.stringify(results.generic_fixture_empty));
+
+  // ---------- Batch 4: douyin 出口契约加固 ----------
+  // 风控/未登录空壳页：有导航+页脚文本、推荐流 <video>、作者锚点，
+  // 但没有 <h1>、没有标题、没有任何视频信息。旧版会返回"没有 error 字段的空壳"，
+  // 下游只检查 result.error 的消费者会误判成功。必须返回 ErrorResult。
+  await load(`<!DOCTYPE html><html><head><title></title></head><body>
+    <div>开启读屏标签</div><div>精选</div><div>推荐</div><div>关注</div>
+    <div>2026 © 抖音</div><div>京ICP备16016397号-3</div>
+    <div>信息网络传播视听节目许可证 0126733</div>
+    <video src="blob:https://www.douyin.com/x"></video>
+    <a href="https://www.douyin.com/user/MS4wLjABAAAAtest"><img alt="某作者" src="avatar"></a>
+  </body></html>`);
+  results.douyin_fixture_shell = await page.evaluate(`(${douyinSrc3})()`);
+  const ds = results.douyin_fixture_shell;
+  check("douyin: 空壳页必须带 error（不得静默成功）", !!ds.error, JSON.stringify(ds));
+  check("douyin: 空壳页 error=NO_CONTENT", ds.error === "NO_CONTENT", JSON.stringify(ds));
+  check("douyin: 空壳页 ErrorResult 形状完整", ds.platform === "douyin" && !!ds.url && !!ds.extractedAt && !!ds.partial, JSON.stringify(ds));
+
+  // document.body === null（SPA 客户端跳转窗口）不得抛异常
+  await load(`<!DOCTYPE html><html><head><title>t</title></head><body><h1>标题</h1><video></video><img alt="作者" src="a"></body></html>`);
+  results.douyin_fixture_body_null = await page.evaluate(`(() => {
+    Object.defineProperty(document, "body", { get: () => null, configurable: true });
+    try { return { threw: false, result: (${douyinSrc3})() }; }
+    catch (e) { return { threw: true, error: String(e && e.message) }; }
+  })()`);
+  const dbn = results.douyin_fixture_body_null;
+  check("douyin: document.body=null 不得抛异常", dbn.threw === false, JSON.stringify(dbn.error));
+  check("douyin: document.body=null 仍返回结构化结果", !dbn.threw && !!dbn.result && dbn.result.platform === "douyin", JSON.stringify(dbn));
 
   await browser.close();
 

@@ -13,7 +13,7 @@
 
 | 平台 | 链接 | 预期字段 | 上次验证 |
 |---|---|---|---|
-| B站视频 | `https://www.bilibili.com/video/BV1GJ411x7h7/`（经典老视频） | title、author、publishTime、duration、stats、cover、tags | 2026-10-09（真实 Chrome 实测通过：完整 ParseResult） |
+| B站视频 | `https://www.bilibili.com/video/BV17x411w7KC/`（2011 年经典 MV，播放 4582 万） | title、author、publishTime、duration、stats、cover、tags | 2026-10-11（解析完整：author=冰封.虾子、views=45821192、tags=6。**原样例 BV1GJ411x7h7 已下架** —— view 接口返回 `code -404 啥都木有`，故替换） |
 | B站分P视频 | `https://www.bilibili.com/video/BV1ur4y1T72V/`（C4D 基础课，59 个分P） | parts 数组 ≥ 2 项 | 2026-10-09（真实 Chrome 实测通过：parts=59） |
 | 抖音视频 | `https://www.douyin.com/video/7519882634554543379`（2025-06 公开视频） | title、author、stats（点赞/评论/收藏/分享）、publishTime | 2026-10-09 |
 | 抖音已删除视频 | `https://www.iesdouyin.com/share/video/6883418578486349070/`（短链跳转后应返回 `error: "VIDEO_NOT_FOUND"`） | ErrorResult 形状 | 2026-10-09 |
@@ -46,3 +46,4 @@
 | 2026-10-09 | 修复批次：抖音 stats 限定信息区取数 + VIDEO_NOT_FOUND 守卫、头条 author 优先取用户链接文本；回填全部实测链接；新增 test-harness 自动化回归 | 6 平台全部通过（B站/知乎本机 WAF/反爬拦截，fixture 离线验证通过） | 详见 TEST-REPORT.md 与 `test-harness/` |
 | 2026-10-09 | 补测批次 2：bilibili/zhihu 提取器加错误守卫（WALL/NO_STATE/NO_ANSWER/NO_CONTENT）；playwright-core + 系统 Chrome 真实补测；新增 CI 定时回归 | B站正常/异常用例真实 Chrome 实测通过；知乎本机反爬 403 未实测（headless+headed 均拦），守卫由 fixture 覆盖；fixtures 30 断言全绿 | 更正批次 1 "B站 WAF 封 IP"结论（实为拦截非浏览器客户端）；详见 TEST-REPORT.md 补测批次 2 |
 | 2026-10-09 | 对抗性修复批次 3（DeepSeek 独立测试报告，5 缺陷全部核实）：B站守卫换序（先数据后文本，剔除"请登录"风控特征）、抖音 VIDEO_NOT_FOUND 多锚点门槛、头条 body 空防护+NO_CONTENT、公众号 DELETED/NO_CONTENT、通用 EMPTY、CI 假绿根治 | 5 缺陷全部修复；fixtures 37 断言全绿；B站/抖音/头条真实 Chrome 复跑通过（知乎仍 403 BLOCKED）；剩余占位符全部回填 | 详见 TEST-REPORT.md 批次 3 |
+| 2026-10-11 | 上游修复：抖音标题剥掉 h1 内的 URL 前缀 + B站 WALL 正则补 412 风控文案 + 替换已下架样例 | 离线 fixtures 全绿（新增 2 条断言）；抖音 / B站 真实页面复跑通过 | B站样例 `BV1GJ411x7h7` 经 view 接口返回 `code -404` 已下架，换为 `BV17x411w7KC` |

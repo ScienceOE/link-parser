@@ -41,7 +41,10 @@ const result = await browser_evaluate({ function: "<提取器函数>" });
   // 3) 其余 -> NO_STATE（风控页/视频删除/改版兜底，交 SKILL.md 走 generic）。
   if (!vd.bvid) {
     const bodyText = document.body?.innerText || "";
-    if (/安全验证|访问过于频繁/.test(bodyText)) {
+    // 机房/云主机 IP 被风控时的实际文案是「错误号: 412 / 验证成功，请刷新页面 /
+    // 由于触发哔哩哔哩安全风控策略…」，并不含「安全验证」——只匹配旧文案会把 412
+    // 误判成 NO_STATE（→ 走 generic 兜底，给用户的提示也不对）。
+    if (/安全验证|访问过于频繁|安全风控策略|错误号[:：]\s*412/.test(bodyText)) {
       return {
         platform: "bilibili",
         url: location.href,
@@ -159,7 +162,7 @@ await browser_evaluate({
   
   目标 BV 号的提取方式：从用户给的 URL 里匹配 `/video/(BV[a-zA-Z0-9]+)/`。如果是 `b23.tv` 短链，先 navigate 拿到最终 URL 再提取 BV 号。
 
-- `__INITIAL_STATE__` 可能因页面改版而字段缺失，提取器入口已做前置守卫（**先数据后文本，顺序不能换**）：有 `videoData.bvid` 即合法页直接提取——评论区"请登录后发表评论"等登录提示是正常内容，不作为风控依据；无 `videoData` 且页面文本命中"安全验证/访问过于频繁"返回 `{ error: "WALL" }`（"请登录"太宽泛已从风控特征中剔除）；其余返回 `{ error: "NO_STATE" }`，然后让 SKILL.md 走 generic 兜底。
+- `__INITIAL_STATE__` 可能因页面改版而字段缺失，提取器入口已做前置守卫（**先数据后文本，顺序不能换**）：有 `videoData.bvid` 即合法页直接提取——评论区"请登录后发表评论"等登录提示是正常内容，不作为风控依据；无 `videoData` 且页面文本命中"安全验证/访问过于频繁/安全风控策略/错误号: 412"返回 `{ error: "WALL" }`（"请登录"太宽泛已从风控特征中剔除；**机房 IP 被风控时的实际文案是「错误号: 412 / 验证成功，请刷新页面 / 触发哔哩哔哩安全风控策略」，旧正则不含这些特征，会把 412 误判成 NO_STATE**，2026-10-11 补齐）；其余返回 `{ error: "NO_STATE" }`，然后让 SKILL.md 走 generic 兜底。
 - **视频流 URL**：`<video>` 的 `src` 通常是 blob URL（`blob:https://...`），不能直接下载。要拿真实 mp4/dash 流需要调 `api.bilibili.com/x/player/playurl`，但这个接口需要正确的参数和 cookie。本 skill 只在 `videoSrc.startsWith("http")` 时返回流地址，blob 不返回，避免给用户假地址。
 - **番剧页**（`/bangumi/play/`）结构不同，`__INITIAL_STATE__.epInfo` 而非 `videoData`。如果你看到 URL 含 `/bangumi/`，可改读 `s.epInfo.mediaInfo`。简单起见：番剧页走 generic OG meta 兜底也可接受。
 - **专栏页**（`/read/cv`）：是纯文章，读 `#article-content` 的 textContent，type 设为 `"article"`。
