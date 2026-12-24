@@ -11,7 +11,7 @@ node "${KIMI_SKILL_DIR}/scripts/parse.mjs" "<视频URL>" --frames 5
 ```
 
 - 实现位置：`scripts/parse.mjs` 中的 `runFrames()` 与 `prepareMedia()`。
-- 输出：帧图保存在当前工作目录下独立时间戳子目录 `frames_yyyyMMddHHmmss/frame_XXs.png`，精简 JSON 的 `frames` 字段只返回文件路径列表（最多在卡片展示前 5 帧），**不会**把图片字节塞进模型上下文。
+- 输出：帧图保存在 `--output-dir`（默认当前工作目录）下独立 UUID 子目录 `frames_<uuid>/frame_XXs.png`，精简 JSON 的 `frames` 字段只返回文件路径列表（最多在卡片展示前 5 帧），**不会**把图片字节塞进模型上下文。显式截帧失败时返回 `MEDIA_CAPTURE_FAILED`、`partial: true` 和退出码 2，已取得正文仍保留。
 - 支持后端：WebBridge（`screenshot` 的 `selector: "video"` + 绝对路径 `path`）与本地 Playwright（`locator('video').first().screenshot`）。
 
 ## 维护要点

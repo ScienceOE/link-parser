@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node classify.test.mjs && node plan.test.mjs && node fixtures.mjs"
+    "test": "node classify.test.mjs && node plan.test.mjs && node fixtures.mjs && node cli.test.mjs"
   },
   "keywords": [],
   "author": "",

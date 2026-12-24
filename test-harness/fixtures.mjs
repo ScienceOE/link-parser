@@ -180,6 +180,19 @@ async function main() {
   check("douyin: VIDEO_NOT_FOUND", dd.error === "VIDEO_NOT_FOUND", JSON.stringify(dd));
   check("douyin: ErrorResult has platform/url/extractedAt", dd.platform === "douyin" && !!dd.url && !!dd.extractedAt, JSON.stringify(dd));
 
+  const shareDeletedUrl = "https://www.iesdouyin.com/share/video/6883418578486349070/";
+  await page.route(shareDeletedUrl, route => route.fulfill({
+    contentType: "text/html; charset=utf-8",
+    body: `<!DOCTYPE html><html><head><meta charset="utf-8"><title>在抖音记录美好生活20261224 - 抖音</title></head><body>
+      <video src="blob:https://www.iesdouyin.com/recommend"></video>
+      <img alt="推荐作者" src="avatar"><p>推荐内容</p>
+    </body></html>`,
+  }));
+  await page.goto(shareDeletedUrl);
+  results.douyin_fixture_share_deleted = await page.evaluate(`(${douyinSrc})()`);
+  check("douyin: deleted iesdouyin share -> VIDEO_NOT_FOUND", results.douyin_fixture_share_deleted.error === "VIDEO_NOT_FOUND", JSON.stringify(results.douyin_fixture_share_deleted));
+  await page.unroute(shareDeletedUrl);
+
   // Toutiao: author from a[href*='/user/'], not the "关注" button
   await load(toutiaoHtml, { waitUntil: "load" });
   const toutiaoSrc = getExtractorSource("toutiao");

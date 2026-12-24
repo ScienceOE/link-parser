@@ -13,7 +13,7 @@ node "${KIMI_SKILL_DIR}/scripts/parse.mjs" "<视频URL>" --record 5
 ```
 
 - 实现位置：`scripts/parse.mjs` 中的 `recordVideo()` 与 `prepareMedia()`。
-- 输出：`.webm` 保存在当前工作目录，命名 `clip_{N}s_yyyyMMddHHmmss.webm`，JSON 的 `recording` 字段返回 `{ file, sizeBytes, durationSec, mimeType }`。
+- 输出：`.webm` 保存在 `--output-dir`（默认当前工作目录），命名 `clip_{N}s_yyyyMMddHHmmss_<id>.webm` 并以排他写入避免覆盖，JSON 的 `recording` 字段返回 `{ file, sizeBytes, durationSec, mimeType }`。显式录屏失败时返回 `MEDIA_CAPTURE_FAILED`、`partial: true` 和退出码 2，已取得正文仍保留。
 
 ## 维护要点
 
