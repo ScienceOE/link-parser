@@ -14,9 +14,6 @@ import { classify, looksAntiBot, renderSummary, summarize, describeResult } from
 const OUT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "results");
 mkdirSync(OUT_DIR, { recursive: true });
 
-const UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-
 // platform, url, waitMs (per reference "等待条件"), extractor arg, 断言元数据
 const TESTS = [
   { platform: "bilibili", url: "https://www.bilibili.com/video/BV17x411w7KC/", waitMs: 1000, arg: "BV17x411w7KC", expect: "parse", contentSelector: "#app" },
@@ -49,7 +46,6 @@ async function main() {
   for (const t of TESTS) {
     if (only && t.platform !== only) continue;
     const ctx = await browser.newContext({
-      userAgent: UA,
       locale: "zh-CN",
       viewport: { width: 1440, height: 900 },
     });

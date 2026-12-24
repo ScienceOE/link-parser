@@ -7,7 +7,7 @@ import path from "node:path";
 const REF_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../references");
 
 function codeBlocks(file) {
-  const md = readFileSync(path.join(REF_DIR, file), "utf8");
+  const md = readFileSync(path.join(REF_DIR, file), "utf8").replace(/\r\n/g, "\n");
   const re = /```js\n([\s\S]*?)```/g;
   const blocks = [];
   let m;
@@ -29,6 +29,10 @@ function loadFn(src) {
 export function getExtractor(platform, variant) {
   switch (platform) {
     case "bilibili": {
+      if (variant === "article") {
+        const src = codeBlocks("bilibili.md").find(b => b.startsWith("() =>") && b.includes("article-content"));
+        return loadFn(src);
+      }
       const src = codeBlocks("bilibili.md").find(b => b.startsWith("(targetBvid)"));
       return loadFn(src);
     }

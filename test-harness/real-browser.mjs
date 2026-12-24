@@ -17,9 +17,6 @@ import { getExtractorSource } from "./extractors.mjs";
 const OUT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "results");
 mkdirSync(OUT_DIR, { recursive: true });
 
-const UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-
 // [name, url, extractor, arg, assert(result, page) -> {status, detail}]
 const CASES = [
   {
@@ -83,7 +80,6 @@ async function main() {
     ctx = await chromium.launchPersistentContext(profileDir, {
       channel: "chrome",
       headless: process.env.HEADED ? false : true, // headless 被反爬拦时用 HEADED=1 试有头模式
-      userAgent: UA,
       locale: "zh-CN",
       viewport: { width: 1440, height: 900 },
     });

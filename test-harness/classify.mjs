@@ -8,7 +8,8 @@
 //                      ① 导航失败/超时/连接级错误
 //                      ② HTTP 401/403/412/429/451/503
 //                      ③ 响应正文是反爬 JSON 或风控文案
-//                      ④ 提取器已返回 error，且页面确实缺少该平台的内容容器（未登录/未水合）
+//                      ④ 正向用例提取器已返回 error，且页面确实缺少该平台的内容容器（未登录/未水合；
+//                         反向用例拿到非预期 error 码时不得据此放行）
 //   EXTRACTOR_FAIL — 其余一切：提取器抛异常、正向拿到 error/空 title、
 //                    反向拿不到预期 error 码。只有这一档会让 runner 以非零码退出。
 //
@@ -40,18 +41,19 @@ export function classify(c, r, ev = {}) {
   }
 
   // 2) 平台级拦截证据 → BLOCKED
-  if (isBlocked(r, ev)) return "BLOCKED";
+  if (isBlocked(r, ev, c)) return "BLOCKED";
 
   // 3) 其余 → 提取器自身问题
   return "EXTRACTOR_FAIL";
 }
 
-export function isBlocked(r, ev = {}) {
+export function isBlocked(r, ev = {}, c = {}) {
   if (ev.navigationError) return true;
   if (ev.httpStatus && HARD_BLOCK_STATUS.has(Number(ev.httpStatus))) return true;
   if (ev.antiBot) return true;
-  // 提取器老实报了错，且页面确实没有该平台的内容容器 → 未登录/未水合，属环境
-  if (r && r.error && ev.contentPresent === false) return true;
+  // 提取器老实报了错，且页面确实没有该平台的内容容器 → 未登录/未水合，属环境。
+  // 仅限正向用例：反向用例拿到非预期错误码是守卫契约回归，不能被容器缺失洗成 BLOCKED。
+  if (c.expect !== "error" && r && r.error && ev.contentPresent === false) return true;
   return false;
 }
 

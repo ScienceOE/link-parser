@@ -27,6 +27,8 @@ eq("正向空 title 且无 error → FAIL（空壳不得算成功）", classify(
 // --- 反向用例 ---
 eq("反向命中预期 error → PASS", classify(NEG, { error: "NO_STATE" }, { httpStatus: 200 }), "PASS");
 eq("反向拿到非预期 error → FAIL", classify(NEG, { error: "NO_CONTENT" }, { httpStatus: 200 }), "EXTRACTOR_FAIL");
+eq("反向非预期 error + 内容容器缺失 → 仍 FAIL", classify(NEG, { error: "NO_CONTENT" }, { httpStatus: 200, contentPresent: false }), "EXTRACTOR_FAIL");
+eq("反向非预期 error + HTTP 403 硬风控 → BLOCKED", classify(NEG, { error: "NO_CONTENT" }, { httpStatus: 403, contentPresent: false }), "BLOCKED");
 eq("反向没有任何结果 → FAIL", classify(NEG, null, { httpStatus: 200 }), "EXTRACTOR_FAIL");
 eq("反向导航失败 → BLOCKED", classify(NEG, null, { navigationError: "ECONNRESET" }), "BLOCKED");
 

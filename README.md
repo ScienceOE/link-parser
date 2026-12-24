@@ -1,88 +1,122 @@
 # link-parser
 
-DeepSeek Harness (DSH) skill：解析主流中文平台链接，提取结构化内容。同时兼容其他 SKILL.md 规范的助手（如 Kimi Code），不局限于单一平台。
+兼容 `SKILL.md` 规范的链接解析 Skill（面向 DeepSeek Harness、Kimi Code 等助手）：解析主流中文平台链接，提取结构化内容。
+
+默认由 `scripts/parse.mjs` 统一执行浏览器导航、等待、提取和精简输出：优先使用本机 **Kimi WebBridge**（复用用户已登录的真实浏览器会话），不可用时自动回退本地 **Playwright**。模型只需运行一条命令并读取精简 JSON，无需在对话中读取各平台提取器代码或拼接大段 JS。
 
 ## 支持平台
 
-| 平台 | 提取内容 |
-|---|---|
-| **B站** | 标题、UP主、发布时间、播放/点赞/投币/收藏/弹幕、封面、标签、分P、简介 |
-| **抖音** | 标题、作者、粉丝数、发布时间、点赞/评论/收藏/分享、AI 章节摘要、视频章节列表 |
-| **公众号** | 标题、公众号名、原创作者、发布时间、封面、正文、图片列表 |
-| **头条/西瓜** | 标题、作者、发布时间、封面、正文 |
-| **知乎** | 问题标题、答主、发布时间、赞同/评论/收藏/喜欢、正文 |
-| **通用网页** | OG meta（标题、描述、封面）+ 正文兜底 |
+| 平台 | 子类型（脚本按 URL 自动路由） | 提取内容 |
+|---|---|---|
+| **B站** | 视频（自动清洗跟踪 query 防自动连播串号）/ 专栏 `/read/` | 标题、UP主、发布时间、播放/点赞/投币/收藏/弹幕、封面、标签、分P、简介 |
+| **抖音** | 视频 `/video/`、分享页 | 标题、作者、粉丝数、发布时间、点赞/评论/收藏/分享、AI 章节摘要、视频章节列表 |
+| **公众号** | `mp.weixin.qq.com/s/...` | 标题、公众号名、原创作者、发布时间、封面、正文、图片列表 |
+| **头条/西瓜** | 头条文章 / 西瓜视频（含移动版） | 标题、作者、发布时间、封面、正文 |
+| **知乎** | 问答答案 / 专栏文章 / 想法 | 问题标题、答主、发布时间、赞同/评论/收藏/喜欢、正文 |
+| **通用网页** | 其他域名兜底 | OG meta（标题、描述、封面）+ 正文兜底 |
+
+可选扩展（仅用户显式要求或传参时触发）：视频逐秒截帧（`--frames N`）、视频录屏（`--record S`，输出 `.webm`）。
 
 ## 文件结构
 
 ```
 link-parser/
-├── SKILL.md              # 主流程：路由 + 输出格式 + 中止条件
-├── test-harness/         # 自动化回归测试（Playwright，可选）
-└── references/
-    ├── bilibili.md       # B站视频/专栏提取器
-    ├── douyin.md         # 抖音视频提取器
-    ├── wechat.md         # 公众号文章提取器
-    ├── toutiao.md        # 头条文章 + 西瓜视频提取器
-    ├── zhihu.md          # 知乎问答/专栏/想法提取器
-    ├── generic.md        # OG meta 兜底 + 已知限制
-    ├── video-frames.md   # 视频逐秒截帧（可选，需显式触发）
-    ├── video-record.md   # 视频录屏 MediaRecorder（可选，需显式触发）
-    └── test-links.md     # 回归测试链接清单（平台改版后验证用）
+├── SKILL.md                  # 精简主流程：触发条件 + 一条 Bash 命令 + 退出码处理
+├── scripts/
+│   └── parse.mjs             # 执行入口：WebBridge/Playwright 双后端 + 路由 + 截帧/录屏 + 精简输出
+├── test-harness/             # 自动化回归测试（Playwright）
+└── references/               # 各平台提取器唯一代码源（test-harness 与 parse.mjs 共用）
+    ├── bilibili.md           # B站视频/专栏提取器
+    ├── douyin.md             # 抖音视频提取器
+    ├── wechat.md             # 公众号文章提取器
+    ├── toutiao.md            # 头条文章 + 西瓜视频提取器
+    ├── zhihu.md              # 知乎问答/专栏/想法提取器
+    ├── generic.md            # OG meta 兜底
+    ├── video-frames.md       # 截帧功能维护说明
+    ├── video-record.md       # 录屏功能维护说明
+    └── test-links.md         # 回归测试链接清单（平台改版后验证用）
 ```
-
-## 回归测试
-
-`test-harness/` 提供基于 Playwright 的提取器回归测试，修改任何提取器后建议跑一遍：
-
-```bash
-cd test-harness
-npm install               # 首次；playwright@1.64
-npx playwright install chromium   # 首次下载浏览器
-node run-tests.mjs                    # 全部 6 平台实测（真实页面）
-node run-tests.mjs douyin             # 单平台
-node fixtures.mjs                     # 离线 fixture 断言（含 bug 回归保护）
-```
-
-说明：
-
-- `run-tests.mjs` 用真实页面跑 `references/` 里的提取器，结果写到 `results/*.json`；B站/知乎等被 WAF 拦截时可换 `BROWSER=chrome` 用本机 Chrome 复跑。与 `ci-run.mjs` 共用 `classify.mjs`，同样有退出码语义（出现 EXTRACTOR_FAIL 时以非零码退出）。
-- `fixtures.mjs` 不依赖外网，用构造 DOM 验证提取器逻辑（bilibili 字段映射 / 知乎统计清洗 / 抖音 stats 与 VIDEO_NOT_FOUND / 头条 author / 抖音空壳与 `document.body=null` 契约），任一条断言失败会以非零码退出。
-- `classify.test.mjs` 是纯 Node 的分类器单元测试（无依赖、秒级），锁定 PASS/BLOCKED/EXTRACTOR_FAIL 三档语义——特别是"内容容器存在时提取器出错绝不放行"。
-- 抖音无稳定公开深链，`run-tests.mjs` 默认从首页推荐流发现链接，也可用 `DOUYIN_URL=https://www.douyin.com/video/xxx` 指定。
-- B站/知乎补测用 `node real-browser.mjs`（playwright-core + 本机系统 Chrome，临时 profile，不下载浏览器；headless 被拦时用 `HEADED=1` 试有头模式）。
-- 实测属于"解析单条公开页面"，请勿用于批量采集。
-
-### CI 自动回归
-
-`.github/workflows/regression.yml`：每周一 07:23 UTC 定时 + PR 触发，先跑离线 fixture（`fixtures.mjs`，不依赖外网），再用 Playwright 官方 Chromium 跑 `test-links.md` 全量链接（`ci-run.mjs`），逐项结果输出到 job summary（GitHub Actions → 该 job 的 Summary 页）。
-
-结果分三档：**PASS**（正向：无 error 且核心字段齐全；反向：守卫返回预期 error 码）/ **BLOCKED**（有平台级拦截证据——导航失败/超时、HTTP 401/403/412/429/451/503、响应正文是反爬 JSON 或风控文案、或提取器已报错且页面确实缺少该平台的内容容器；属环境限制，计为警告不 fail）/ **EXTRACTOR_FAIL**（提取器抛异常、正向拿到 error 或空 title、反向拿不到预期 error 码——只有这档会让 job 变红）。分类逻辑统一在 `test-harness/classify.mjs`。
 
 ## 安装
 
-将 `link-parser/` 目录放到任意兼容 SKILL.md 规范的编码助手的 skills 路径下：
+将仓库克隆（或复制）到助手的 skills 目录下，目录名建议为 `link-parser`：
 
-- 项目级：`<project>/.agents/skills/link-parser/`
-- 用户级：`~/.agents/skills/link-parser/`
+- Kimi Code 用户级：`~/.kimi-code/skills/link-parser/` 或 `~/.agents/skills/link-parser/`
+- Kimi Code 项目级：`.kimi-code/skills/link-parser/` 或 `.agents/skills/link-parser/`
+- 其他兼容 `SKILL.md` 规范的助手：按其 skills 目录约定放置
+
+运行环境要求：Node `>=20`（建议 22 或 24 LTS）。
+
+后端依赖（二选一，默认 `auto` 自动选择）：
+
+- **Kimi WebBridge（推荐）**：本机运行 WebBridge 服务（`127.0.0.1:10086`）且浏览器扩展已连接。复用用户真实浏览器登录态，解析 B站/抖音/知乎等需要登录态的平台成功率显著更高，无需安装本地 Playwright。
+- **本地 Playwright（兜底）**：需要安装依赖和浏览器；默认无登录态，遇到风控可尝试 `BROWSER=chrome` 或 `--profile <持久化目录>`：
+  ```bash
+  cd test-harness
+  npm install
+  npx playwright install chromium
+  ```
 
 ## 使用
 
-在编码助手对话中直接发送链接，skill 自动触发。或手动加载：
+在助手中直接发送链接并要求解析/总结，或手动调用（Kimi Code 斜杠命令带冒号）：
 
 ```
-/skill link-parser <链接>
+/skill:link-parser https://www.bilibili.com/video/BVxxxx/
 ```
+
+直接运行命令行脚本也可以：
+
+```bash
+node scripts/parse.mjs "<URL>"                    # 精简 JSON（默认正文截断 2000 字）
+node scripts/parse.mjs "<URL>" --format card      # Markdown 卡片
+node scripts/parse.mjs "<URL>" --out full.json    # 完整原始 JSON 另存到本地文件
+node scripts/parse.mjs "<URL>" --frames 5         # 显式截取前 5 秒帧图
+node scripts/parse.mjs "<URL>" --record 5         # 显式录制 5 秒 .webm
+```
+
+更多参数见 `node scripts/parse.mjs --help`。
+
+## 回归测试
+
+`test-harness/` 提供基于 Playwright 的提取器回归测试：
+
+```bash
+cd test-harness
+npm install                       # playwright@^1.66.1
+npx playwright install chromium   # 首次下载浏览器
+npm test                          # 离线门禁：classify.test.mjs + plan.test.mjs + fixtures.mjs（均不访问外网）
+node run-tests.mjs                # 在线实测各平台真实页面，写入 results/*.json
+node run-tests.mjs douyin         # 单平台在线实测
+node real-browser.mjs             # 用本机系统 Chrome（playwright-core，临时 profile）补测 B站/知乎
+```
+
+- `classify.test.mjs`：纯 Node 分类器单测，锁定 `PASS` / `BLOCKED` / `EXTRACTOR_FAIL` 语义（含“反向用例拿到非预期错误码绝不放行”）。
+- `plan.test.mjs`：纯 Node 路由与精简输出单测（B站 URL 清洗、知乎/头条子变体、剔除 `bodyHtml`/`media` 等）。
+- `fixtures.mjs`：用本地构造 DOM 验证提取器与守卫契约。跨平台换行符由 `extractors.mjs` 归一化，Windows `core.autocrlf=true` 下可直接运行。
+- 在线实测属于“解析单条公开页面”，请勿用于批量采集。无登录态的本地 Chromium 遇到平台反爬时会计为 `BLOCKED`。
+
+### CI 自动回归
+
+`.github/workflows/regression.yml`：每周一 07:23 UTC 定时 + PR + 手动触发，环境为 Node 24，先跑纯 Node 单测（`classify.test.mjs`、`plan.test.mjs`）和离线 fixture（`fixtures.mjs`），再跑 `ci-run.mjs` 全量链接回归，结果写入 job summary 并上传原始 JSON artifact。
+
+结果分三档：**PASS**（正向无 error 且核心字段齐全；反向命中预期 error 码）/ **BLOCKED**（导航失败/超时、HTTP 401/403/412/429/451/503、反爬正文/风控文案，或**正向用例**已报错且页面缺少内容容器；属环境限制，计警告不 fail）/ **EXTRACTOR_FAIL**（抛异常、正向空 title/缺字段、反向拿到非预期 error 码等；只有这档让 job 变红）。分类逻辑统一在 `test-harness/classify.mjs`。
+
+注意：CI 运行在无登录态的数据中心 IP 环境，B站/抖音/知乎的正向用例出现 `BLOCKED` 属常见现象；要验证这些平台当前提取器是否有效，建议在已登录浏览器会话下用 WebBridge 后端实测。
 
 ## 工作原理
 
-在已登录的 Playwright 浏览器中打开链接，通过页面内 JavaScript 提取 DOM 中的结构化数据。各平台使用不同的提取策略（`__INITIAL_STATE__`、DOM ID、`innerText` 正则等）。
+`scripts/parse.mjs` 通过 `test-harness/extractors.mjs` 从 `references/*.md` 的 ` ```js ` 代码块中读取平台提取器函数（**单一来源，不重复维护选择器**），然后注入对应后端的浏览器页面执行：
+
+- **WebBridge 后端**：调用本机 HTTP 接口 `POST /command`（`navigate` / `evaluate` / `screenshot` / `cdp` / `close_session`），每次解析使用独立 session，完成后清理临时标签页；遇到登录墙/风控时通过 `mark_tab`（`keep: "handoff"`）保留标签页交给用户处理。截帧/录屏前通过 CDP `Page.bringToFront` 开启焦点模拟，避免后台标签页暂停 MSE 缓冲。
+- **Playwright 后端**：调用 `playwright` 的 `chromium.launch`（或指定 `--profile` 的 `launchPersistentContext`）在本地浏览器执行，默认使用与浏览器版本匹配的 UA。
 
 ## 已知限制
 
-- 纯客户端 SPA（无 SSR）无法通过 fetch 工具提取
-- 多 `<body>` 嵌套结构（如 MSN）会触发 Playwright 严格模式限制
-- 抖音/西瓜的视频流为 blob URL，无法直接下载
+- 纯客户端 SPA 若长时间不水合且无 SSR 数据，通用兜底可能只能拿到标题和少量 meta。
+- B站/抖音的视频流多为 `blob:` MSE 地址或带签名过期的临时 URL，无法直接下载；流 URL 默认不出现在精简输出中。
+- 截帧与录屏依赖 `<video>` 解码就绪；不同平台播放器在后台标签页会暂停 MSE 缓冲，脚本在截帧/录屏时会启用焦点模拟并等待缓冲。
+- 本地网络无法访问的目标站点（如特定网络环境下的 `en.wikipedia.org`）会返回 `error: "NAVIGATION_FAILED"`（退出码 2），不代表提取器故障。
 
 ## 免责声明
 

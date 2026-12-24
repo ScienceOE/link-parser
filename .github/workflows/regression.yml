@@ -21,12 +21,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
-      # 分类器单元测试：纯 Node、无依赖、秒级，先做最快的门禁。
-      - name: Classifier unit tests (no browser)
+      # 分类器与路由单测：纯 Node、无依赖、秒级，先做最快的门禁。
+      - name: Classifier and routing unit tests (no browser)
         working-directory: test-harness
-        run: node classify.test.mjs
+        run: |
+          node classify.test.mjs
+          node plan.test.mjs
 
       - name: Install test-harness dependencies
         working-directory: test-harness

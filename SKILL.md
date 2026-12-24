@@ -1,208 +1,47 @@
 ---
 name: link-parser
-description: Parse links from Bilibili, Douyin, WeChat OA articles, Toutiao/Xigua, Zhihu, and generic web pages — extract metadata, cover, body text, and media URLs. Use when the user shares a link and asks to 解析/总结/看看. Optional video frame capture (截帧) or recording (录屏) on explicit request only.
-metadata:
-  # 本 skill 不是自包含的：执行能力来自宿主提供的浏览器工具 + 已登录会话。
-  # 宿主未挂载这些工具时，skill 仍会被发现，但无法执行——请据此提示用户。
-  requires:
-    - playwright-browser-tools   # browser_navigate / browser_evaluate / browser_wait_for
-    - logged-in-session          # B站/抖音/知乎等需要登录态才能拿到完整内容
+description: 解析 B站、抖音、微信公众号、头条/西瓜、知乎及网页链接，提取标题、作者、正文、互动数据和封面。当用户发来链接并要求解析链接、提取正文、读取文章内容或总结链接内容时使用；仅用户明确要求时才截帧或录屏。
+whenToUse: 用户要求“解析这个链接 / 提取正文 / 总结这篇公众号、B站、抖音、知乎、头条链接”，或明确要求对链接中的视频截帧、录屏。非解析意图的随口“看看”不要触发。
+type: prompt
 ---
 
 # Link Parser
 
-Parse a shared link from supported Chinese platforms and return a structured, assistant-readable summary. The skill runs inside a **logged-in Playwright browser** (the user is expected to be already logged in to Bilibili / Douyin etc.), reads the rendered page DOM plus embedded JSON state, and extracts: metadata, cover image, body text, and (where available) video/audio stream URLs.
+通过脚本完成导航、等待、平台子类型路由、提取、重试和正文截断。默认优先走 **Kimi WebBridge**（复用用户真实浏览器登录态），WebBridge 不在线时自动回退本地 **Playwright**。运行时**不要**阅读 `references/*.md`（它们只供人工维护选择器用）。
 
-> ⚠️ **Legal & ethical boundary** — only parse links the user has lawful access to (public pages or their own logged-in sessions). The extracted content is for the assistant's own situational awareness and the user's personal reading/audit. Do **not** republish extracted full text or download streams for redistribution, mass scraping, or bypassing paywalls. If the user wants the summary only, return the summary and skip the raw body.
+## 执行命令
 
-## Workflow
+用 Bash 运行一条命令（URL 放在双引号内）：
 
-```
-1. Normalize URL      → short links (b23.tv, v.douyin.com, etc.) → follow to final URL
-2. Route by host      → bilibili | douyin | wechat | toutiao | zhihu | generic
-3. Open in browser    → mcp__plugin_playwright_playwright__browser_navigate
-4. Wait for render    → wait_for key element that proves page loaded
-5. Run platform extract → browser_evaluate with the platform's JS extractor
-6. Post-process       → trim/cap body, normalize numbers, drop nulls
-7a. [Optional] Capture frames → if video platform AND user said 截帧/视频预览/逐帧/取帧:
-   a. Read references/video-frames.md
-   b. Close danmaku → activate pipeline → loop seek+screenshot
-   c. Append frame previews to card
-7b. [Optional] Record video → if video platform AND user said 录屏/录像/录N秒:
-   a. Read references/video-record.md
-   b. Close danmaku → captureStream() + MediaRecorder
-   c. Play N seconds → stop → download .webm → note in card
-8. Return card        → markdown card in the format below
+```bash
+node "${KIMI_SKILL_DIR}/scripts/parse.mjs" "<URL>"
 ```
 
-### Step 1: Normalize URL
+按需附加参数（未要求时一律不加）：
 
-Short links (`b23.tv/xxx`, `v.douyin.com/xxx`, `url.cn/xxx` for WeChat) must be followed to their final canonical URL before routing. Use `browser_navigate` and then read `window.location.href` — or pass `follow_redirects=true` semantics by just navigating and re-reading the URL.
-
-### Step 2: Route by host
-
-Match the final URL's hostname against:
-
-| Host pattern | Platform | Reference |
-|---|---|---|
-| `bilibili.com` / `b23.tv` | Bilibili | `references/bilibili.md` |
-| `douyin.com` / `iesdouyin.com` | Douyin | `references/douyin.md` |
-| `mp.weixin.qq.com` / `weixin.qq.com` | WeChat OA article | `references/wechat.md` |
-| `toutiao.com` / `ixigua.com` | Toutiao / Xigua | `references/toutiao.md` |
-| `zhihu.com` | Zhihu | `references/zhihu.md` |
-| *(anything else)* | Generic | `references/generic.md` |
-| *(video platforms, optional)* | Video Frame Capture | `references/video-frames.md` |
-| *(video platforms, optional)* | Video Recording | `references/video-record.md` |
-
-**Read the matching reference file before extracting.** Each reference contains the platform-specific JS extractor function and the wait condition. Do not invent selectors — always use the documented one.
-
-> 🎬 **Video frame capture** — After parsing a B站/抖音/西瓜 video, if the user explicitly asked to "截帧 / 视频预览 / 逐帧 / 取帧", read `references/video-frames.md` and capture one screenshot per second (default 5 frames) from the `<video>` element.
-> 
-> 🎥 **Video recording** — If the user asked to "录屏 / 录像 / 录 N 秒", read `references/video-record.md` and use `captureStream()` + `MediaRecorder` to record N seconds of the `<video>` element as a `.webm` file. This is different from frame capture — use recording for "录屏", frames for "截帧".
-> 
-> Do NOT capture frames or record unless the user explicitly asked — both are resource-intensive.
-
-### Step 3–4: Open and wait
-
-```js
-// Always navigate first
-await browser_navigate({ url: finalUrl });
-
-// Then wait for the platform's "ready" signal — see each reference.
-// Example for Bilibili: wait for the <video> tag or video data container.
-await browser_wait_for({ text: "<some stable text>" }); // or time-based fallback
-```
-
-Common wait heuristics if the reference doesn't give a specific one:
-- Wait 2–4s for SPA hydration.
-- Wait for a selector that only appears on a fully-rendered page (e.g. `<video>`, `.article-content`, `#js_content`).
-
-### Step 5: Run platform extractor
-
-Each reference file defines an **extractor function** that returns a JSON object with a consistent shape:
-
-```ts
-type ParseResult = {
-  platform: string;              // "bilibili" | "douyin" | ...
-  url: string;                   // final canonical URL
-  type: "video" | "article" | "answer" | "page";
-  title: string;
-  author?: { name: string; id?: string; url?: string };
-  publishTime?: string;          // ISO 8601 if possible
-  stats?: { views?: string; likes?: string; comments?: string; shares?: string };
-  cover?: string;                // image URL
-  duration?: string;             // for video, e.g. "12:34"
-  body?: string;                 // plain text, capped at 4000 chars
-  bodyHtml?: string;             // optional, original HTML
-  media?: Array<{                // video/audio streams
-    url: string;
-    quality?: string;
-    type: "video" | "audio";
-  }>;
-  extra?: Record<string, any>;   // platform-specific fields
-  extractedAt: string;           // ISO timestamp
-};
-```
-
-Extraction failure uses a **consistent error shape** instead of throwing — every extractor (platform or generic) must return this on failure so the router can decide retry/fallback without guessing:
-
-```ts
-type ErrorResult = {
-  platform: string;
-  url: string;
-  error: string;                 // machine-readable code, e.g. "AUTO_PLAY_SWITCHED" | "LOGIN_WALL" | "NO_STATE"
-  message?: string;              // human-readable explanation (Chinese ok)
-  partial?: Partial<ParseResult>; // any fields salvaged before failure — still show them in the card
-  extractedAt: string;
-};
-```
-
-Rule of thumb: check `result.error` first. If present → follow the error-specific handling (retry once for `AUTO_PLAY_SWITCHED`, ask user for `LOGIN_WALL`, generic fallback otherwise). Never invent selectors to recover — fall back to generic.
-
-Run it with:
-
-```js
-await browser_evaluate({ function: "<the extractor function body>" });
-```
-
-If the extractor throws or returns an `error` field (page structure changed, login wall, anti-bot), fall back to the **generic** extractor — it relies on OpenGraph / meta tags and works on most pages that set them.
-
-### Step 6: Post-process
-
-Before returning:
-- **Trim body** to ≤4000 chars. If truncated, append `…(已截断，原文共 N 字)`.
-- **Drop nulls** — omit `author`, `stats`, `media` etc. if they're empty, don't show `"author": null`.
-- **Normalize numbers** — convert `"1.2万播放"` → `"1.2万"` (keep human-readable).
-- **Don't include raw stream URLs** in the user-facing card unless the user explicitly asked for download. Stream URLs are large, expire fast, and clutter the card — keep them only in the raw result for the assistant.
-
-### Step 8: Return card
-
-Output a markdown card. Example shape:
-
-```markdown
-## 📺 B站视频解析
-
-**标题**：[视频标题](canonical-url)
-**UP主**：[作者名](author-url) · 粉丝 12.3万
-**发布**：2024-03-15
-**时长**：12:34
-**数据**：▶ 1.2万播放  ❤ 1.5k点赞  💬 234弹幕
-
-### 封面
-![](cover-url)
-
-### 简介
-正文内容前 N 行…
-
----
-*解析时间：2024-03-16 10:23 · 来源：bilibili.com*
-```
-
-Use the emoji prefix per platform: 📺 B站 / 🎵 抖音 / 📰 公众号 / 📰 头条/西瓜 / 💬 知乎 / 🌐 网页.
-
-If the user only asked for a **summary** ("总结一下" / "帮我看看"), return the card **without** the raw body and **without** stream URLs — just the summary fields and a 2-3 sentence abstract the assistant writes from the body.
-
-### Video frame preview (optional)
-
-If the user asked for 截帧/视频预览/逐帧, append this section to the card:
-
-```markdown
-### 🎬 视频预览帧（每秒一帧）
-[第 1 秒](frames_20261007131005/frame_01s.png) [第 2 秒](frames_20261007131005/frame_02s.png) [第 3 秒](frames_20261007131005/frame_03s.png) [第 4 秒](frames_20261007131005/frame_04s.png) [第 5 秒](frames_20261007131005/frame_05s.png)
-```
-
-If more than 5 frames were captured, add: `*截取前 N 秒，全部 N 帧已保存到本地。*`
-
-Note: frame images are saved as PNG files in a per-run subfolder `frames_yyyyMMddHHmmss/` under the working directory (so consecutive parses never overwrite each other). They are NOT uploaded to any external service — the file paths are local references.
-
-### Video recording result (optional)
-
-If the user asked for 录屏/录像/录N秒, append this to the card:
-
-```markdown
-### 🎥 视频录屏（5 秒）
-已保存到 `clip_5s_20261007131005.webm` · 1.5 MB · webm/VP9 格式
-```
-
-The `.webm` file is saved in the Playwright working directory (`.playwright-mcp/` or project root), named `clip_{N}s_yyyyMMddHHmmss.webm` — the timestamp prevents overwrites across runs. Use the actual `mimeType` returned by the recorder in the card (VP9 may fall back to plain webm).
-
-## When to stop and ask
-
-- If `browser_navigate` lands on a login/verification wall (URL contains `passport`, `login`, `captcha`, or the page text matches `/请登录|扫码登录|安全验证/`), **stop** and tell the user: "This page requires login/verification. Please log in to <platform> in the Playwright browser, then ask me to retry." Don't try to bypass.
-- If the extractor throws and the generic fallback also returns almost nothing (no title, no body), tell the user honestly: "I couldn't extract structured content from this link. The page may be JS-rendered, behind login, or structurally changed. Here's what I got: <minimal fields>."
-- If the user asks to **download/redistribute** copyrighted content at scale, decline and explain the legal boundary — but parsing a single link for personal reading is fine.
-
-## Platform coverage
-
-| Platform | Extractor strength |
+| 场景 | 参数 |
 |---|---|
-| Bilibili | Strong — uses `window.__INITIAL_STATE__` |
-| Douyin | Medium — DOM-based, structure changes often |
-| WeChat OA | Strong — stable `#js_content` DOM |
-| Toutiao/Xigua | Medium — DOM + meta |
-| Zhihu | Medium — DOM + `initialData` |
-| Generic | Best-effort OG meta |
-| Video Frames (optional) | Screenshot `<video>` at each second |
-| Video Recording (optional) | `captureStream()` + MediaRecorder → .webm |
+| 用户只要总结/看看讲了什么 | 默认即可（`body` 截断到 2000 字，足够写摘要）；需要更全正文用 `--body-chars 4000` |
+| 用户明确要求截帧/视频预览/逐帧 | 加 `--frames N`（如 `--frames 5`；结果只含本地图片路径） |
+| 用户明确要求录屏/录像/录 N 秒 | 加 `--record N`（保存 `.webm` 到当前工作目录，返回文件路径与大小） |
+| 需要完整正文、`images`、`bodyHtml` 或 `media` 流地址 | 加 `--out <本地文件路径>` 后按需在本地读取；不要把完整 JSON 直接贴进对话 |
+| 用户要直接可用的 Markdown 卡片 | 加 `--format card` |
 
-Detail lives in `references/<platform>.md`. **Always read the reference before running the extractor** — selectors change, and the reference may have a fresher version than this file.
+默认 `--backend auto`：优先 WebBridge（`127.0.0.1:10086`，需扩展在线），否则本地 Playwright。WebBridge 正常解析完成后会自动关闭本次打开的标签页；本地 Playwright 可用 `--profile <目录>` 或环境变量 `BROWSER=chrome` 复用 Chrome。
+
+## 退出码与处理
+
+- **退出码 `0`**：stdout 是精简 JSON（已剔除 `bodyHtml`、`media`、`images`，并保留 `platform/url/title/author/publishTime/stats/cover/body` 等）。据此回复用户：
+  - 标题（带 `url` 链接）、作者、发布时间/时长、主要互动数据（按需省略空项）。
+  - 用户要求**总结/看看**：用 2–4 句话概括 `body`，不贴整段原文。用户要正文时再贴正文（已截断则注明）。
+  - 若含 `frames`：最多附前 5 帧链接；若含 `recording`：给出 `.webm` 文件路径和大小。
+  - 默认不向用户展示原始视频流 URL。
+- **退出码 `2`**：stdout 仍是含 `error`、`message` 的 JSON，不要当作脚本崩溃：
+  - `LOGIN_WALL` / `WALL`：需要登录或触发风控。脚本已尽量在浏览器中保留该标签页，告诉用户“请在浏览器该标签页完成登录/验证后让我重试”。不要尝试绕过。
+  - `NAVIGATION_FAILED`：页面网络不可达或导航失败（如当前网络访问不了 Wikipedia），如实告知。
+  - 其他错误码（如 `NO_STATE`、`VIDEO_NOT_FOUND`、`DELETED`、`NO_ANSWER`）：说明链接失效、内容删除、未渲染出数据或页面结构变化，附上 `message`。若存在 `fallbackFrom`，表示平台提取器抛异常后已由通用网页兜底成功。
+- **退出码 `1`**：stdout 为 `error: "RUNNER_ERROR"`，是运行环境故障。提示用户二选一：连接 Kimi WebBridge 扩展；或运行 `cd "${KIMI_SKILL_DIR}/test-harness" && npm install && npx playwright install chromium` 安装本地兜底依赖。
+
+## 边界
+
+仅解析用户有权访问的公开页面或本人登录会话内容，用于个人阅读与审计；不批量采集、不绕过付费墙、不二次分发受版权保护的内容。
