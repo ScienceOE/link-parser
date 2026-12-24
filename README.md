@@ -2,7 +2,7 @@
 
 兼容 `SKILL.md` 规范的链接解析 Skill（面向 DeepSeek Harness、Kimi Code 等助手）：解析主流中文平台链接，提取结构化内容。
 
-默认由 `scripts/parse.mjs` 统一执行浏览器导航、等待、提取和精简输出：优先使用本机 **Kimi WebBridge**（复用用户已登录的真实浏览器会话），不可用时自动回退本地 **Playwright**。模型只需运行一条命令并读取精简 JSON，无需在对话中读取各平台提取器代码或拼接大段 JS。
+默认由 `scripts/parse.mjs` 统一执行浏览器导航、就绪等待、提取和精简输出：云服务器/无显示设备使用无头 **Playwright**，桌面可优先 **Kimi WebBridge** 复用真实浏览器登录态。模型只需运行一条命令并读取精简 JSON，无需在对话中读取各平台提取器代码或拼接大段 JS。
 
 ## 支持平台
 
@@ -23,7 +23,8 @@
 link-parser/
 ├── SKILL.md                  # 精简主流程：触发条件 + 一条 Bash 命令 + 退出码处理
 ├── scripts/
-│   └── parse.mjs             # 执行入口：WebBridge/Playwright 双后端 + 路由 + 截帧/录屏 + 精简输出
+│   ├── parse.mjs             # 执行入口：双后端 + 路由 + 超时 + 截帧/录屏 + 精简输出
+│   └── url-policy.mjs        # HTTP/HTTPS、DNS、内网/环回地址与跳转安全策略
 ├── test-harness/             # 自动化回归测试（Playwright）
 └── references/               # 各平台提取器唯一代码源（test-harness 与 parse.mjs 共用）
     ├── bilibili.md           # B站视频/专栏提取器
@@ -47,15 +48,52 @@ link-parser/
 
 运行环境要求：Node `>=20`（建议 22 或 24 LTS）。
 
-后端依赖（二选一，默认 `auto` 自动选择）：
+### 云服务器 / 无显示设备
 
-- **Kimi WebBridge（推荐）**：本机运行 WebBridge 服务（`127.0.0.1:10086`）且浏览器扩展已连接。复用用户真实浏览器登录态，解析 B站/抖音/知乎等需要登录态的平台成功率显著更高，无需安装本地 Playwright。
-- **本地 Playwright（兜底）**：需要安装依赖和浏览器；默认无登录态，遇到风控可尝试 `BROWSER=chrome` 或 `--profile <持久化目录>`：
-  ```bash
-  cd test-harness
-  npm install
-  npx playwright install chromium
-  ```
+```bash
+cd test-harness
+npm ci
+npx playwright install --with-deps chromium   # Linux；其他系统用 npx playwright install chromium
+export LINK_PARSER_BACKEND=playwright
+node ../scripts/parse.mjs "<URL>"
+```
+
+Linux 截帧若出现中文方块，安装 Noto CJK 中文字体。普通文本解析会自动拦截图片、字体和视频流下载；显式截帧或录屏时会自动放行。
+
+需要登录态时，在本地有界面的 Playwright 浏览器登录目标网站，再导出状态：
+
+```bash
+cd test-harness
+node --input-type=module -e '
+import { chromium } from "playwright";
+const browser = await chromium.launch({ headless: false });
+const context = await browser.newContext();
+await (await context.newPage()).goto("https://www.douyin.com/");
+await new Promise(resolve => { console.log("登录完成后按回车保存"); process.stdin.once("data", resolve); });
+await context.storageState({ path: "storage-state.json" });
+await browser.close();
+'
+```
+
+将 `storage-state.json` 上传到服务器私有目录并设为仅本人可读写（Linux/macOS 可 `chmod 600 storage-state.json`），然后运行：
+
+```bash
+node scripts/parse.mjs "<URL>" --backend playwright --storage-state /secure/path/storage-state.json
+```
+
+登录态包含敏感 Cookie/localStorage，不要上传到公开位置、提交 Git 或交给无关 Agent。`--storage-state` 与 `--profile` 互斥。
+
+### 桌面浏览器
+
+默认 `auto` 优先本机 **Kimi WebBridge**（`127.0.0.1:10086`，扩展已连接），复用真实浏览器登录态；不在线时回退本地 Playwright。显式传入 `--storage-state`、`--profile` 或 `--headed` 时直接选 Playwright。
+
+本地 Playwright 安装：
+
+```bash
+cd test-harness
+npm ci
+npx playwright install chromium
+```
 
 ## 使用
 
@@ -73,7 +111,13 @@ node scripts/parse.mjs "<URL>" --format card      # Markdown 卡片
 node scripts/parse.mjs "<URL>" --out full.json    # 完整原始 JSON 另存到本地文件
 node scripts/parse.mjs "<URL>" --frames 5         # 显式截取前 5 秒帧图
 node scripts/parse.mjs "<URL>" --record 5         # 显式录制 5 秒 .webm
+node scripts/parse.mjs "<URL>" --output-dir artifacts
+node scripts/parse.mjs "<URL>" --storage-state /secure/path/storage-state.json
 ```
+
+stdout 默认精简到 2000 字正文，所有 JSON 输出还有 32KB 总上限；完整结果写入 `--out`。`--frames` 支持 1–30，`--record` 支持 1–120 秒，非法数字和格式会在启动浏览器前报错。每次媒体任务使用唯一文件名或目录，避免并发覆盖。
+
+任务默认总时限为 90 秒，并按截帧/录屏时长增加；可通过 `LINK_PARSER_TIMEOUT_MS` 调整。`NAVIGATION_FAILED`、`TIMEOUT`、`MEDIA_CAPTURE_FAILED` 等页面/任务错误退出 `2` 且仍输出 JSON；显式媒体失败会保留正文并标记 `partial: true`。
 
 更多参数见 `node scripts/parse.mjs --help`。
 
@@ -85,7 +129,7 @@ node scripts/parse.mjs "<URL>" --record 5         # 显式录制 5 秒 .webm
 cd test-harness
 npm install                       # playwright@^1.66.1
 npx playwright install chromium   # 首次下载浏览器
-npm test                          # 离线门禁：classify.test.mjs + plan.test.mjs + fixtures.mjs（均不访问外网）
+npm test                          # 离线门禁：单测 + DOM fixtures + 本地 HTTP CLI 端到端（不访问外网）
 node run-tests.mjs                # 在线实测各平台真实页面，写入 results/*.json
 node run-tests.mjs douyin         # 单平台在线实测
 node real-browser.mjs             # 用本机系统 Chrome（playwright-core，临时 profile）补测 B站/知乎
@@ -94,11 +138,12 @@ node real-browser.mjs             # 用本机系统 Chrome（playwright-core，�
 - `classify.test.mjs`：纯 Node 分类器单测，锁定 `PASS` / `BLOCKED` / `EXTRACTOR_FAIL` 语义（含“反向用例拿到非预期错误码绝不放行”）。
 - `plan.test.mjs`：纯 Node 路由与精简输出单测（B站 URL 清洗、知乎/头条子变体、剔除 `bodyHtml`/`media` 等）。
 - `fixtures.mjs`：用本地构造 DOM 验证提取器与守卫契约。跨平台换行符由 `extractors.mjs` 归一化，Windows `core.autocrlf=true` 下可直接运行。
+- `cli.test.mjs`：通过本地 HTTP 服务真实启动 CLI，验证 JSON/退出码、参数拒绝、资源拦截、storageState、超时和浏览器进程回收。
 - 在线实测属于“解析单条公开页面”，请勿用于批量采集。无登录态的本地 Chromium 遇到平台反爬时会计为 `BLOCKED`。
 
 ### CI 自动回归
 
-`.github/workflows/regression.yml`：每周一 07:23 UTC 定时 + PR + 手动触发，环境为 Node 24，先跑纯 Node 单测（`classify.test.mjs`、`plan.test.mjs`）和离线 fixture（`fixtures.mjs`），再跑 `ci-run.mjs` 全量链接回归，结果写入 job summary 并上传原始 JSON artifact。
+`.github/workflows/regression.yml`：每周一 07:23 UTC 定时 + PR + 手动触发，环境为 Node 24，先跑纯 Node 单测（`classify.test.mjs`、`plan.test.mjs`）、离线 fixture（`fixtures.mjs`）和 CLI 端到端（`cli.test.mjs`），再跑 `ci-run.mjs` 全量链接回归，结果写入 job summary 并上传原始 JSON artifact。抖音正向链接可通过仓库 Actions variable `DOUYIN_URL` 更新，避免视频自然下架后持续产生环境噪声。
 
 结果分三档：**PASS**（正向无 error 且核心字段齐全；反向命中预期 error 码）/ **BLOCKED**（导航失败/超时、HTTP 401/403/412/429/451/503、反爬正文/风控文案，或**正向用例**已报错且页面缺少内容容器；属环境限制，计警告不 fail）/ **EXTRACTOR_FAIL**（抛异常、正向空 title/缺字段、反向拿到非预期 error 码等；只有这档让 job 变红）。分类逻辑统一在 `test-harness/classify.mjs`。
 
@@ -109,7 +154,7 @@ node real-browser.mjs             # 用本机系统 Chrome（playwright-core，�
 `scripts/parse.mjs` 通过 `test-harness/extractors.mjs` 从 `references/*.md` 的 ` ```js ` 代码块中读取平台提取器函数（**单一来源，不重复维护选择器**），然后注入对应后端的浏览器页面执行：
 
 - **WebBridge 后端**：调用本机 HTTP 接口 `POST /command`（`navigate` / `evaluate` / `screenshot` / `cdp` / `close_session`），每次解析使用独立 session，完成后清理临时标签页；遇到登录墙/风控时通过 `mark_tab`（`keep: "handoff"`）保留标签页交给用户处理。截帧/录屏前通过 CDP `Page.bringToFront` 开启焦点模拟，避免后台标签页暂停 MSE 缓冲。
-- **Playwright 后端**：调用 `playwright` 的 `chromium.launch`（或指定 `--profile` 的 `launchPersistentContext`）在本地浏览器执行，默认使用与浏览器版本匹配的 UA。
+- **Playwright 后端**：调用 `playwright` 的 `chromium.launch`（或指定 `--profile` 的 `launchPersistentContext`）在本地浏览器执行，支持 `storageState`；普通解析按平台锚点等待并拦截图片、字体和视频流。所有路径都关闭 context/browser，`evaluate` 有 20 秒超时，整个任务另有总时限。仅允许 HTTP/HTTPS，并检查 DNS、短链和文档跳转中的内网/环回/保留地址；可信内网自测可显式设 `LINK_PARSER_ALLOW_PRIVATE=1`。
 
 ## 已知限制
 

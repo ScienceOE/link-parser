@@ -1,4 +1,5 @@
-import { planForUrl, isShortUrl, compactResult } from "../scripts/parse.mjs";
+import { planForUrl, isShortUrl, compactResult, fitStdoutResult } from "../scripts/parse.mjs";
+import { isPrivateIp, parseHttpUrl, validatePublicUrl } from "../scripts/url-policy.mjs";
 
 let failures = 0;
 function eq(name, got, want) {
@@ -42,6 +43,25 @@ const compacted = compactResult({
 eq("精简输出剔除 bodyHtml/media/images", !!compacted.bodyHtml || !!compacted.media || !!compacted.images, false);
 eq("精简输出截断正文", compacted.body.includes("原正文共 5000 字"), true);
 eq("精简输出保留作者", compacted.author?.name, "作者");
+
+for (const [name, url] of [["file 协议", "file:///etc/passwd"], ["data 协议", "data:text/html,test"], ["URL 凭据", "https://user:pass@example.com/"]]) {
+  let code = "";
+  try { parseHttpUrl(url); } catch (e) { code = e.code; }
+  eq(`URL 策略拒绝${name}`, code, "UNSAFE_URL");
+}
+eq("识别 IPv4 内网", isPrivateIp("192.168.1.1"), true);
+eq("识别 IPv4 链路本地", isPrivateIp("169.254.169.254"), true);
+eq("识别 IPv6 环回", isPrivateIp("::1"), true);
+eq("识别 IPv6 映射内网", isPrivateIp("::ffff:127.0.0.1"), true);
+eq("公网 IPv4 不误判", isPrivateIp("8.8.8.8"), false);
+eq("公网 IPv6 不误判", isPrivateIp("2001:4860:4860::8888"), false);
+let privateCode = "";
+try { await validatePublicUrl("http://127.0.0.1/admin"); } catch (e) { privateCode = e.code; }
+eq("异步 URL 校验拒绝环回", privateCode, "UNSAFE_URL");
+const limited = fitStdoutResult({ title: "标题", description: "乙".repeat(20000), body: "甲".repeat(20000) });
+eq("stdout JSON 不超过总字节上限", Buffer.byteLength(JSON.stringify(limited)) <= 32 * 1024, true);
+eq("stdout 截断有显式标记", limited.outputTruncated, true);
+eq("description 默认单独截断", compactResult({ description: "乙".repeat(2000) }).description.length < 1100, true);
 
 console.log(failures ? `\n${failures} plan assertion(s) FAILED` : "\nAll plan assertions passed");
 process.exit(failures ? 1 : 0);

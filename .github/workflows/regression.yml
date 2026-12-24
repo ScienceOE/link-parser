@@ -16,6 +16,7 @@ permissions:
 jobs:
   regression:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +43,10 @@ jobs:
       - name: Run offline fixture assertions
         working-directory: test-harness
         run: node fixtures.mjs
+
+      - name: Run CLI end-to-end assertions (local HTTP only)
+        working-directory: test-harness
+        run: node cli.test.mjs
 
       - name: Run extractor regression (test-links 全量)
         working-directory: test-harness
